@@ -3,7 +3,7 @@
  * Allows creating and managing daily/monthly subscription plans
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -20,9 +20,10 @@ import { Card, Badge } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { KeyboardModalView } from '../../components/KeyboardModalView';
-import { CalendarDays, Sun, Pencil, X, Check } from 'lucide-react-native';
+import { CalendarDays, Sun, Pencil, X, Check, Trash2 } from 'lucide-react-native';
 import { COLORS, SIZES, FONTS } from '../../constants/theme';
 import { ownerApi } from '../../api/ownerApi';
+import { generateIdempotencyKey } from '../../utils/idempotency';
 
 export const OwnerPlansScreen = () => {
   const [plans, setPlans] = useState([]);
@@ -40,8 +41,10 @@ export const OwnerPlansScreen = () => {
   const [durationDays, setDurationDays] = useState('30');
   const [deliveryCharges, setDeliveryCharges] = useState('0');
   const [selectedMenuItemId, setSelectedMenuItemId] = useState(null);
+  const planIdempotencyKeyRef = useRef(null);
 
   const resetForm = (itemsList = menuItems) => {
+    planIdempotencyKeyRef.current = null;
     setEditingPlan(null);
     setName('');
     setDescription('');
@@ -129,9 +132,15 @@ export const OwnerPlansScreen = () => {
       if (editingPlan) {
         await ownerApi.updatePlan(editingPlan.id, payload);
       } else {
-        await ownerApi.createPlan(payload);
+        if (!planIdempotencyKeyRef.current) {
+          planIdempotencyKeyRef.current = generateIdempotencyKey('plan');
+        }
+        await ownerApi.createPlan(payload, {
+          headers: { 'Idempotency-Key': planIdempotencyKeyRef.current },
+        });
       }
 
+      planIdempotencyKeyRef.current = null;
       setSubmitting(false);
       setModalVisible(false);
       resetForm();
@@ -149,30 +158,57 @@ export const OwnerPlansScreen = () => {
     }
   };
 
+  const handleToggleAvailability = async (plan) => {
+    const nextAvailable = plan.is_available === false;
+    try {
+      await ownerApi.updatePlan(plan.id, { is_available: nextAvailable });
+      setPlans((prev) =>
+        prev.map((p) => (p.id === plan.id ? { ...p, is_available: nextAvailable } : p))
+      );
+      CustomAlert.alert(
+        'Updated',
+        nextAvailable ? `"${plan.name}" is now active.` : `"${plan.name}" has been deactivated.`
+      );
+    } catch (err) {
+      CustomAlert.alert('Error', err.message || 'Failed to update plan status');
+    }
+  };
+
   const handleDeletePlan = (id, planName) => {
-    CustomAlert.alert('Confirm Delete', `Deactivate "${planName}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Deactivate',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await ownerApi.deletePlan(id);
-            setPlans((prev) => prev.filter((p) => p.id !== id));
-          } catch (err) {
-            CustomAlert.alert('Error', err.message || 'Failed to delete plan');
-          }
+    CustomAlert.alert(
+      'Confirm Delete',
+      `Are you sure you want to delete "${planName}"? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await ownerApi.deletePlan(id);
+              setPlans((prev) => prev.filter((p) => p.id !== id));
+            } catch (err) {
+              CustomAlert.alert('Error', err.message || 'Failed to delete plan');
+            }
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   const renderPlan = ({ item }) => {
+    const isPlanActive = item.is_available !== false;
     return (
-      <Card style={styles.planCard}>
+      <Card style={[styles.planCard, !isPlanActive && { opacity: 0.72, backgroundColor: '#F9FAFB' }]}>
         <View style={styles.planHeader}>
           <View style={{ flex: 1, marginRight: 8 }}>
-            <Text style={styles.planName}>{item.name}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Text style={styles.planName}>{item.name}</Text>
+              <Badge
+                text={isPlanActive ? 'Active' : 'Inactive'}
+                status={isPlanActive ? 'active' : 'cancelled'}
+              />
+            </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
               {item.plan_type === 'monthly' ? (
                 <CalendarDays size={13} color={COLORS.textSecondary} />
@@ -218,10 +254,26 @@ export const OwnerPlansScreen = () => {
               <Text style={styles.editText}>Edit</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={() => handleDeletePlan(item.id, item.name)}
-              style={styles.deleteBtn}
+              onPress={() => handleToggleAvailability(item)}
+              style={[
+                styles.deleteBtn,
+                !isPlanActive && { backgroundColor: '#E8F5E9' },
+              ]}
             >
-              <Text style={styles.deleteText}>Deactivate</Text>
+              <Text
+                style={[
+                  styles.deleteText,
+                  !isPlanActive && { color: COLORS.secondary },
+                ]}
+              >
+                {isPlanActive ? 'Deactivate' : 'Activate'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => handleDeletePlan(item.id, item.name)}
+              style={{ padding: 6 }}
+            >
+              <Trash2 size={18} color={COLORS.danger} />
             </TouchableOpacity>
           </View>
         </View>
@@ -234,7 +286,9 @@ export const OwnerPlansScreen = () => {
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Subscription Plans</Text>
-          <Text style={styles.subtitle}>{plans.length} Active Plans</Text>
+          <Text style={styles.subtitle}>
+            {plans.filter((p) => p.is_available !== false).length} Active Plans
+          </Text>
         </View>
         <TouchableOpacity
           style={styles.addBtn}

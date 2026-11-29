@@ -3,7 +3,7 @@
  * Manage food items, prices, availability, and categories
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -27,6 +27,7 @@ import { VegIndicator } from '../../components/VegIndicator';
 import { Pencil, Trash2, UtensilsCrossed, X, Camera } from 'lucide-react-native';
 import { COLORS, SIZES, FONTS } from '../../constants/theme';
 import { ownerApi } from '../../api/ownerApi';
+import { generateIdempotencyKey } from '../../utils/idempotency';
 
 const CATEGORIES = [
   'Full Tiffin',
@@ -54,10 +55,12 @@ export const OwnerMenuScreen = () => {
   const [servingSize, setServingSize] = useState('1 Person');
   const [imageUrl, setImageUrl] = useState('');
   const [isVeg, setIsVeg] = useState(true);
+  const menuIdempotencyKeyRef = useRef(null);
 
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
 
   const resetForm = () => {
+    menuIdempotencyKeyRef.current = null;
     setEditingItem(null);
     setName('');
     setDescription('');
@@ -181,9 +184,15 @@ export const OwnerMenuScreen = () => {
       if (editingItem) {
         await ownerApi.updateMenuItem(editingItem.id, payload);
       } else {
-        await ownerApi.createMenuItem(payload);
+        if (!menuIdempotencyKeyRef.current) {
+          menuIdempotencyKeyRef.current = generateIdempotencyKey('menu');
+        }
+        await ownerApi.createMenuItem(payload, {
+          headers: { 'Idempotency-Key': menuIdempotencyKeyRef.current },
+        });
       }
 
+      menuIdempotencyKeyRef.current = null;
       setSubmitting(false);
       setModalVisible(false);
       resetForm();

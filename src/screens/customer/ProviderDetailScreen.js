@@ -3,7 +3,7 @@
  * Shows kitchen profile, full menu, subscription plans, and add-to-cart actions
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -13,6 +13,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Image,
+  Linking,
 } from 'react-native';
 import { CustomAlert } from "../../components/CustomAlert";
 import {
@@ -39,6 +40,7 @@ import { customerApi } from '../../api/customerApi';
 import { chatApi } from '../../api/chatApi';
 import { addToCart, updateQuantity } from '../../store/slices/cartSlice';
 import { formatKitchenHours } from '../../utils/timeUtils';
+import { generateIdempotencyKey } from '../../utils/idempotency';
 
 export const ProviderDetailScreen = ({ route, navigation }) => {
   const { providerId } = route.params;
@@ -50,6 +52,7 @@ export const ProviderDetailScreen = ({ route, navigation }) => {
   const [activeSubPlanIds, setActiveSubPlanIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [subscribing, setSubscribing] = useState(false);
+  const subIdempotencyKeysRef = useRef({});
 
   useFocusEffect(
     useCallback(() => {
@@ -98,12 +101,23 @@ export const ProviderDetailScreen = ({ route, navigation }) => {
             try {
               const now = new Date();
               const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-              await customerApi.createSubscription({
-                owner_id: providerId,
-                plan_id: plan.id,
-                start_date: today,
-                notes: 'Subscribed via app',
-              });
+              if (!subIdempotencyKeysRef.current[plan.id]) {
+                subIdempotencyKeysRef.current[plan.id] = generateIdempotencyKey('sub');
+              }
+              await customerApi.createSubscription(
+                {
+                  owner_id: providerId,
+                  plan_id: plan.id,
+                  start_date: today,
+                  notes: 'Subscribed via app',
+                },
+                {
+                  headers: {
+                    'Idempotency-Key': subIdempotencyKeysRef.current[plan.id],
+                  },
+                }
+              );
+              delete subIdempotencyKeysRef.current[plan.id];
               setActiveSubPlanIds((prev) => [...prev, plan.id]);
               setSubscribing(false);
               CustomAlert.alert('Subscribed!', 'Your monthly tiffin plan is now active.', [
@@ -159,10 +173,21 @@ export const ProviderDetailScreen = ({ route, navigation }) => {
                 </View>
               ) : null}
               {provider?.user?.phone ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Phone size={13} color={COLORS.textSecondary} />
-                  <Text style={styles.address}>{provider.user.phone}</Text>
-                </View>
+                <TouchableOpacity
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    const phoneUrl = `tel:${String(provider.user.phone).replace(/\s+/g, '')}`;
+                    Linking.openURL(phoneUrl).catch(() => {
+                      CustomAlert.alert('Dialer Unavailable', 'Could not open the phone dialer.');
+                    });
+                  }}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+                >
+                  <Phone size={15} color={COLORS.primary} strokeWidth={2.5} />
+                  <Text style={[styles.address, { color: COLORS.primary, fontWeight: '700' }]}>
+                    {provider.user.phone}
+                  </Text>
+                </TouchableOpacity>
               ) : null}
             </View>
           ) : null}
@@ -247,9 +272,16 @@ export const ProviderDetailScreen = ({ route, navigation }) => {
             {menu.map((item) => {
               const cartItem = cart.items.find((i) => i.menuItemId === item.id);
               const qty = cartItem ? cartItem.quantity : 0;
+              const isAvailable = item.is_available !== false;
 
               return (
-                <Card key={item.id} style={styles.menuCard}>
+                <Card
+                  key={item.id}
+                  style={[
+                    styles.menuCard,
+                    !isAvailable && { opacity: 0.65, backgroundColor: '#F3F4F6' },
+                  ]}
+                >
                   <View style={styles.itemHeader}>
                     {item.image_url ? (
                       <Image
@@ -270,6 +302,11 @@ export const ProviderDetailScreen = ({ route, navigation }) => {
                         <Text style={styles.itemName}>{item.name}</Text>
                       </View>
                       <Text style={styles.itemCategory}>{item.category} • {item.serving_size || '1 person'}</Text>
+                      {!isAvailable && (
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: COLORS.danger, marginTop: 2 }}>
+                          Unavailable Today
+                        </Text>
+                      )}
                     </View>
                     <Text style={styles.itemPrice}>₹{item.price}</Text>
                   </View>
@@ -279,7 +316,18 @@ export const ProviderDetailScreen = ({ route, navigation }) => {
                   ) : null}
 
                   <View style={styles.itemActionRow}>
-                    {qty > 0 ? (
+                    {!isAvailable ? (
+                      <View
+                        style={[
+                          styles.addCartBtn,
+                          { borderColor: COLORS.border, backgroundColor: '#E5E7EB' },
+                        ]}
+                      >
+                        <Text style={[styles.addCartText, { color: COLORS.textMuted }]}>
+                          UNAVAILABLE TODAY
+                        </Text>
+                      </View>
+                    ) : qty > 0 ? (
                       <View style={styles.qtyContainer}>
                         <TouchableOpacity
                           style={styles.qtyBtn}

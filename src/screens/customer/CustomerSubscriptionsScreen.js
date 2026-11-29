@@ -2,7 +2,7 @@
  * Customer Subscriptions & Skip Tiffin Screen
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -22,6 +22,7 @@ import { Input } from '../../components/Input';
 import { KeyboardModalView } from '../../components/KeyboardModalView';
 import { COLORS, SIZES, FONTS } from '../../constants/theme';
 import { customerApi } from '../../api/customerApi';
+import { generateIdempotencyKey } from '../../utils/idempotency';
 import { useNotificationAutoRefresh } from '../../services/notificationEvents';
 
 export const CustomerSubscriptionsScreen = () => {
@@ -52,6 +53,7 @@ export const CustomerSubscriptionsScreen = () => {
   const [cancelSub, setCancelSub] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const skipIdempotencyKeyRef = useRef(null);
 
   const fetchData = useCallback(async () => {
     try {
@@ -82,6 +84,7 @@ export const CustomerSubscriptionsScreen = () => {
   };
 
   const handleOpenSkipModal = (sub) => {
+    skipIdempotencyKeyRef.current = null;
     const today = getTodayStr();
     setSelectedSub(sub);
     setSkipMode('today');
@@ -133,13 +136,22 @@ export const CustomerSubscriptionsScreen = () => {
 
     setSubmitting(true);
     try {
-      await customerApi.requestSkipTiffin({
-        subscription_id: selectedSub.id,
-        start_date: effectiveStart,
-        end_date: effectiveEnd,
-        reason: reason.trim(),
-      });
+      if (!skipIdempotencyKeyRef.current) {
+        skipIdempotencyKeyRef.current = generateIdempotencyKey('skip');
+      }
+      await customerApi.requestSkipTiffin(
+        {
+          subscription_id: selectedSub.id,
+          start_date: effectiveStart,
+          end_date: effectiveEnd,
+          reason: reason.trim(),
+        },
+        {
+          headers: { 'Idempotency-Key': skipIdempotencyKeyRef.current },
+        }
+      );
 
+      skipIdempotencyKeyRef.current = null;
       setSubmitting(false);
       setModalVisible(false);
       fetchData();

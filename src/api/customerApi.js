@@ -14,18 +14,18 @@ export const customerApi = {
   getProviderDetails: (id) => apiClient.get(`/customer/providers/${id}`),
 
   // Orders
-  createOrder: (data) => apiClient.post('/customer/orders', data),
+  createOrder: (data, config) => apiClient.post('/customer/orders', data, config),
   getOrders: (params) => apiClient.get('/customer/orders', { params }),
   getOrderById: (id) => apiClient.get(`/customer/orders/${id}`),
   cancelOrder: (id) => apiClient.patch(`/customer/orders/${id}/cancel`),
 
   // Subscriptions
-  createSubscription: (data) => apiClient.post('/customer/subscriptions', data),
+  createSubscription: (data, config) => apiClient.post('/customer/subscriptions', data, config),
   getSubscriptions: (params) => apiClient.get('/customer/subscriptions', { params }),
   requestCancelSubscription: (id, data) => apiClient.post(`/customer/subscriptions/${id}/cancel-request`, data),
 
   // Skip Tiffin
-  requestSkipTiffin: (data) => apiClient.post('/customer/skips', data),
+  requestSkipTiffin: (data, config) => apiClient.post('/customer/skips', data, config),
   getSkips: () => apiClient.get('/customer/skips'),
 
   // Payments

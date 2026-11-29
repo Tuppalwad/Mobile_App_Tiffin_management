@@ -2,7 +2,7 @@
  * Customer Cart & Checkout Screen
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -22,6 +22,7 @@ import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { MapPickerModal } from '../../components/MapPickerModal';
+import { generateIdempotencyKey } from '../../utils/idempotency';
 import { COLORS, SIZES, FONTS } from '../../constants/theme';
 import { updateQuantity, clearCart } from '../../store/slices/cartSlice';
 import { updateUser } from '../../store/slices/authSlice';
@@ -50,6 +51,11 @@ export const CustomerCartScreen = ({ navigation }) => {
   const [submitting, setSubmitting] = useState(false);
   const [mapModalVisible, setMapModalVisible] = useState(false);
   const [deliveryCoords, setDeliveryCoords] = useState(null);
+  const orderIdempotencyKeyRef = useRef(null);
+
+  useEffect(() => {
+    orderIdempotencyKeyRef.current = null;
+  }, [cart.items]);
 
   // Sync latest provider delivery/pickup settings and customer saved address on focus
   useFocusEffect(
@@ -125,18 +131,30 @@ export const CustomerCartScreen = ({ navigation }) => {
         quantity: i.quantity,
       }));
 
-      await customerApi.createOrder({
-        owner_id: cart.providerId,
-        items: itemsPayload,
-        order_date: today,
-        meal_timing: mealTiming,
-        delivery_type: deliveryType,
-        delivery_address: deliveryType === 'delivery' ? deliveryAddress.trim() : null,
-        delivery_latitude: deliveryType === 'delivery' ? deliveryCoords?.latitude ?? null : null,
-        delivery_longitude: deliveryType === 'delivery' ? deliveryCoords?.longitude ?? null : null,
-        notes: notes.trim(),
-      });
+      if (!orderIdempotencyKeyRef.current) {
+        orderIdempotencyKeyRef.current = generateIdempotencyKey('order');
+      }
 
+      await customerApi.createOrder(
+        {
+          owner_id: cart.providerId,
+          items: itemsPayload,
+          order_date: today,
+          meal_timing: mealTiming,
+          delivery_type: deliveryType,
+          delivery_address: deliveryType === 'delivery' ? deliveryAddress.trim() : null,
+          delivery_latitude: deliveryType === 'delivery' ? deliveryCoords?.latitude ?? null : null,
+          delivery_longitude: deliveryType === 'delivery' ? deliveryCoords?.longitude ?? null : null,
+          notes: notes.trim(),
+        },
+        {
+          headers: {
+            'Idempotency-Key': orderIdempotencyKeyRef.current,
+          },
+        }
+      );
+
+      orderIdempotencyKeyRef.current = null;
       setSubmitting(false);
       dispatch(clearCart());
 

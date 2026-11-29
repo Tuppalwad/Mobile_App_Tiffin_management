@@ -14,14 +14,14 @@ export const ownerApi = {
 
   // Menu Items
   getMenuItems: (params) => apiClient.get('/owner/menu', { params }),
-  createMenuItem: (data) => apiClient.post('/owner/menu', data),
+  createMenuItem: (data, config) => apiClient.post('/owner/menu', data, config),
   updateMenuItem: (id, data) => apiClient.put(`/owner/menu/${id}`, data),
   toggleAvailability: (id) => apiClient.patch(`/owner/menu/${id}/toggle`),
   deleteMenuItem: (id) => apiClient.delete(`/owner/menu/${id}`),
 
   // Subscription Plans
   getPlans: () => apiClient.get('/owner/plans'),
-  createPlan: (data) => apiClient.post('/owner/plans', data),
+  createPlan: (data, config) => apiClient.post('/owner/plans', data, config),
   updatePlan: (id, data) => apiClient.put(`/owner/plans/${id}`, data),
   deletePlan: (id) => apiClient.delete(`/owner/plans/${id}`),
 
@@ -40,7 +40,7 @@ export const ownerApi = {
 
   // Payments
   getPayments: (params) => apiClient.get('/owner/payments', { params }),
-  recordPayment: (data) => apiClient.post('/owner/payments', data),
+  recordPayment: (data, config) => apiClient.post('/owner/payments', data, config),
   getPaymentSummary: () => apiClient.get('/owner/payments/summary'),
 
   // Service Calendar

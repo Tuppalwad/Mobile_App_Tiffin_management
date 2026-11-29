@@ -18,6 +18,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   PanResponder,
+  Linking,
 } from 'react-native';
 import { CustomAlert } from "../../components/CustomAlert";
 import {
@@ -211,10 +212,23 @@ export const OwnerOrdersScreen = () => {
               </Text>
             </View>
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
-            <Phone size={12} color={COLORS.textSecondary} />
-            <Text style={styles.customerPhone}>{item.customer?.phone}</Text>
-          </View>
+          {item.customer?.phone ? (
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => {
+                const phoneUrl = `tel:${String(item.customer.phone).replace(/\s+/g, '')}`;
+                Linking.openURL(phoneUrl).catch(() => {
+                  CustomAlert.alert('Dialer Unavailable', 'Could not open the phone dialer.');
+                });
+              }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, alignSelf: 'flex-start' }}
+            >
+              <Phone size={15} color={COLORS.primary} strokeWidth={2.5} />
+              <Text style={[styles.customerPhone, { color: COLORS.primary, fontWeight: '700' }]}>
+                {item.customer.phone}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
           {!isPickup && customerDeliveryAddress ? (
             <TouchableOpacity
               activeOpacity={0.75}
