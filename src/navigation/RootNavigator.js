@@ -27,7 +27,7 @@ import { loadStoredAuthThunk } from '../store/slices/authSlice';
 
 // Auth Screens
 import LoginScreen from '../screens/auth/LoginScreen';
-import OtpScreen from '../screens/auth/OtpScreen';
+// import OtpScreen from '../screens/auth/OtpScreen'; // Commented out for future OTP use
 import RoleSelectionScreen from '../screens/auth/RoleSelectionScreen';
 
 // Owner Screens
@@ -59,7 +59,7 @@ const Tab = createBottomTabNavigator();
 const AuthNavigator = () => (
   <Stack.Navigator screenOptions={{ headerShown: false }}>
     <Stack.Screen name="Login" component={LoginScreen} />
-    <Stack.Screen name="Otp" component={OtpScreen} />
+    {/* <Stack.Screen name="Otp" component={OtpScreen} /> */}
     <Stack.Screen name="RoleSelection" component={RoleSelectionScreen} />
   </Stack.Navigator>
 );

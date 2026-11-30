@@ -18,6 +18,7 @@ export const Input = ({
   maxLength,
   error,
   prefix,
+  suffix,
   style,
   inputStyle,
   editable = true,
@@ -54,6 +55,13 @@ export const Input = ({
           ]}
           {...rest}
         />
+        {suffix ? (
+          typeof suffix === 'string' || typeof suffix === 'number' ? (
+            <Text style={styles.prefix}>{suffix}</Text>
+          ) : (
+            <View style={{ marginLeft: 8 }}>{suffix}</View>
+          )
+        ) : null}
       </View>
       {error && <Text style={styles.errorText}>{error}</Text>}
     </View>

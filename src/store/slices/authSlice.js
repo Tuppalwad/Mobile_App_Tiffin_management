@@ -8,15 +8,15 @@ import { authApi } from '../../api/authApi';
 import { chatSocketService } from '../../services/chatSocketService';
 
 // Async Thunks
-export const verifyOtpThunk = createAsyncThunk(
-  'auth/verifyOtp',
-  async ({ phone, otp, fcmToken }, { rejectWithValue }) => {
+export const loginWithPasswordThunk = createAsyncThunk(
+  'auth/loginWithPassword',
+  async ({ phone, password, fcmToken }, { rejectWithValue }) => {
     try {
       let tokenToSync = fcmToken;
       if (!tokenToSync) {
         tokenToSync = await AsyncStorage.getItem('fcm_token');
       }
-      const response = await authApi.verifyOtp(phone, otp, tokenToSync);
+      const response = await authApi.loginWithPassword(phone, password, tokenToSync);
       const { token, user } = response.data;
       await AsyncStorage.setItem('auth_token', token);
       await AsyncStorage.setItem('user_info', JSON.stringify(user));
@@ -26,6 +26,45 @@ export const verifyOtpThunk = createAsyncThunk(
     }
   }
 );
+
+export const registerWithPasswordThunk = createAsyncThunk(
+  'auth/registerWithPassword',
+  async ({ phone, password, name, fcmToken }, { rejectWithValue }) => {
+    try {
+      let tokenToSync = fcmToken;
+      if (!tokenToSync) {
+        tokenToSync = await AsyncStorage.getItem('fcm_token');
+      }
+      const response = await authApi.registerWithPassword(phone, password, name, tokenToSync);
+      const { token, user } = response.data;
+      await AsyncStorage.setItem('auth_token', token);
+      await AsyncStorage.setItem('user_info', JSON.stringify(user));
+      return { token, user };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+// OTP Thunk commented out for future use
+// export const verifyOtpThunk = createAsyncThunk(
+//   'auth/verifyOtp',
+//   async ({ phone, otp, fcmToken }, { rejectWithValue }) => {
+//     try {
+//       let tokenToSync = fcmToken;
+//       if (!tokenToSync) {
+//         tokenToSync = await AsyncStorage.getItem('fcm_token');
+//       }
+//       const response = await authApi.verifyOtp(phone, otp, tokenToSync);
+//       const { token, user } = response.data;
+//       await AsyncStorage.setItem('auth_token', token);
+//       await AsyncStorage.setItem('user_info', JSON.stringify(user));
+//       return { token, user };
+//     } catch (err) {
+//       return rejectWithValue(err.message);
+//     }
+//   }
+// );
 
 export const selectRoleThunk = createAsyncThunk(
   'auth/selectRole',
@@ -110,23 +149,59 @@ const authSlice = createSlice({
         state.isInitializing = false;
       });
 
-    // Verify OTP
+    // Login with Password
     builder
-      .addCase(verifyOtpThunk.pending, (state) => {
+      .addCase(loginWithPasswordThunk.pending, (state) => {
         state.isLoading = true;
         state.error = null;
       })
-      .addCase(verifyOtpThunk.fulfilled, (state, action) => {
+      .addCase(loginWithPasswordThunk.fulfilled, (state, action) => {
         state.isLoading = false;
         state.token = action.payload.token;
         state.user = action.payload.user;
         state.role = action.payload.user.role;
         state.isAuthenticated = true;
       })
-      .addCase(verifyOtpThunk.rejected, (state, action) => {
+      .addCase(loginWithPasswordThunk.rejected, (state, action) => {
         state.isLoading = false;
         state.error = action.payload;
       });
+
+    // Register with Password
+    builder
+      .addCase(registerWithPasswordThunk.pending, (state) => {
+        state.isLoading = true;
+        state.error = null;
+      })
+      .addCase(registerWithPasswordThunk.fulfilled, (state, action) => {
+        state.isLoading = false;
+        state.token = action.payload.token;
+        state.user = action.payload.user;
+        state.role = action.payload.user.role;
+        state.isAuthenticated = true;
+      })
+      .addCase(registerWithPasswordThunk.rejected, (state, action) => {
+        state.isLoading = false;
+        state.error = action.payload;
+      });
+
+    // Verify OTP (commented out for future use)
+    // builder
+    //   .addCase(verifyOtpThunk.pending, (state) => {
+    //     state.isLoading = true;
+    //     state.error = null;
+    //   })
+    //   .addCase(verifyOtpThunk.fulfilled, (state, action) => {
+    //     state.isLoading = false;
+    //     state.token = action.payload.token;
+    //     state.user = action.payload.user;
+    //     state.role = action.payload.user.role;
+    //     state.isAuthenticated = true;
+    //   })
+    //   .addCase(verifyOtpThunk.rejected, (state, action) => {
+    //     state.isLoading = false;
+    //     state.error = action.payload;
+    //   });
 
     // Select Role
     builder
