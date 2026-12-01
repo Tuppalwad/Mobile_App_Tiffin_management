@@ -147,6 +147,10 @@ class NotificationService {
 
           const isChatNotification =
             data.type === 'chat' || data.action === 'NEW_CHAT_MESSAGE';
+          const isStatusUpdateNotification =
+            data.action === 'ORDER_STATUS_UPDATED' ||
+            data.action === 'SKIP_STATUS_UPDATED' ||
+            data.action === 'SUBSCRIPTION_STATUS_UPDATED';
 
           if (isChatNotification) {
             // Skip toast if user is currently inside that exact chat conversation
@@ -162,6 +166,11 @@ class NotificationService {
                 senderName: data.senderName || title,
               });
             }
+          } else if (isStatusUpdateNotification) {
+            ChatToast.show({
+              title,
+              message: body,
+            });
           } else {
             CustomAlert.alert(title, body, [{ text: 'OK' }]);
           }

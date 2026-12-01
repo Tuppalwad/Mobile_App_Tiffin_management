@@ -41,6 +41,7 @@ import { KeyboardModalView } from '../../components/KeyboardModalView';
 import { COLORS, SIZES, FONTS } from '../../constants/theme';
 import { ownerApi } from '../../api/ownerApi';
 import { chatApi } from '../../api/chatApi';
+import { ChatToast } from '../../components/ChatToast';
 import { useNotificationAutoRefresh } from '../../services/notificationEvents';
 
 const STATUS_FILTERS = [
@@ -139,7 +140,10 @@ export const OwnerOrdersScreen = () => {
   const handleUpdateStatus = async (orderId, newStatus) => {
     try {
       await ownerApi.updateOrderStatus(orderId, newStatus);
-      CustomAlert.alert('Status Updated', `Order marked as ${newStatus.replace(/_/g, ' ')}`);
+      ChatToast.show({
+        title: 'Status Updated',
+        message: `Order marked as ${newStatus.replace(/_/g, ' ')}`,
+      });
       fetchOrders();
     } catch (err) {
       CustomAlert.alert('Error', err.message || 'Failed to update order status');
@@ -343,12 +347,21 @@ export const OwnerOrdersScreen = () => {
           )}
 
           {item.order_status === 'tiffin_ready' && !isPickup && (
-            <TouchableOpacity
-              style={[styles.statusBtn, { backgroundColor: '#0288D1', flex: 1 }]}
-              onPress={() => handleUpdateStatus(item.id, 'out_for_delivery')}
-            >
-              <Text style={styles.statusBtnText}>Out for Delivery</Text>
-            </TouchableOpacity>
+            <>
+              <TouchableOpacity
+                style={[styles.statusBtn, { backgroundColor: '#2E7D32', flex: 1, marginRight: 8, flexDirection: 'row', justifyContent: 'center', gap: 5 }]}
+                onPress={() => handleUpdateStatus(item.id, 'delivered')}
+              >
+                <Check size={15} color="#FFF" />
+                <Text style={styles.statusBtnText}>Mark Delivered</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.statusBtn, { backgroundColor: '#0288D1', flex: 1 }]}
+                onPress={() => handleUpdateStatus(item.id, 'out_for_delivery')}
+              >
+                <Text style={styles.statusBtnText}>Out for Delivery</Text>
+              </TouchableOpacity>
+            </>
           )}
 
           {item.order_status === 'tiffin_ready' && isPickup && (
