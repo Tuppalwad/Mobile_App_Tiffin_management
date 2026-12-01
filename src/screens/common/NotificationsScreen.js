@@ -146,15 +146,27 @@ export const NotificationsScreen = ({ navigation }) => {
     if (!dateStr) return '';
     try {
       const date = new Date(dateStr);
-      const now = new Date();
-      const diffMs = now - date;
-      const diffMins = Math.floor(diffMs / (1000 * 60));
-      const diffHours = Math.floor(diffMins / 60);
+      if (Number.isNaN(date.getTime())) return '';
 
-      if (diffMins < 1) return 'Just now';
-      if (diffMins < 60) return `${diffMins}m ago`;
-      if (diffHours < 24) return `${diffHours}h ago`;
-      return date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
+      const timeStr = date.toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+
+      const now = new Date();
+      const todayStr = now.toDateString();
+      const yesterday = new Date(now);
+      yesterday.setDate(now.getDate() - 1);
+
+      if (date.toDateString() === todayStr) {
+        return timeStr;
+      }
+      if (date.toDateString() === yesterday.toDateString()) {
+        return `Yesterday, ${timeStr}`;
+      }
+      const dayStr = date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
+      return `${dayStr}, ${timeStr}`;
     } catch {
       return '';
     }
@@ -185,7 +197,7 @@ export const NotificationsScreen = ({ navigation }) => {
             <Text style={styles.itemTitle} numberOfLines={1}>
               {item.title}
             </Text>
-            <Text style={styles.timeText}>{formatTime(item.created_at)}</Text>
+            <Text style={styles.timeText}>{formatTime(item.created_at || item.createdAt)}</Text>
           </View>
 
           <Text style={styles.itemMessage} numberOfLines={3}>

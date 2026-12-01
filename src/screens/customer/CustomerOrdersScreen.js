@@ -182,8 +182,21 @@ export const CustomerOrdersScreen = () => {
 
         {/* Order Details & Total */}
         <View style={styles.footerRow}>
-          <Text style={styles.orderDate}>
-            {item.order_date} • {item.meal_timing?.toUpperCase()} • {item.delivery_type?.toUpperCase()}
+          <Text style={[styles.orderDate, { flex: 1, marginRight: 8 }]}>
+            {item.order_date}
+            {(() => {
+              const raw = item.created_at || item.createdAt;
+              if (!raw) return '';
+              const d = new Date(raw);
+              if (Number.isNaN(d.getTime())) return '';
+              return ` • ${d.toLocaleTimeString('en-IN', {
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true,
+              })}`;
+            })()}
+            {item.meal_timing ? ` • ${item.meal_timing.toUpperCase()}` : ''}
+            {item.delivery_type ? ` • ${item.delivery_type.toUpperCase()}` : ''}
           </Text>
           <Text style={styles.grandTotal}>₹{item.total_amount}</Text>
         </View>

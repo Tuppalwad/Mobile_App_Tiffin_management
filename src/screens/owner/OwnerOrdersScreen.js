@@ -179,8 +179,20 @@ export const OwnerOrdersScreen = () => {
     }
   };
 
+  const formatOrderTime = (dateStr) => {
+    if (!dateStr) return '';
+    const d = new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  };
+
   const renderOrderItem = ({ item }) => {
     const isPickup = item.delivery_type === 'pickup';
+    const orderTimeStr = formatOrderTime(item.created_at || item.createdAt);
     const customerDeliveryAddress =
       item.delivery_address ||
       item.customer?.customerProfile?.delivery_address ||
@@ -191,9 +203,13 @@ export const OwnerOrdersScreen = () => {
     return (
       <Card style={styles.orderCard}>
         <View style={styles.orderHeader}>
-          <View>
+          <View style={{ flex: 1, marginRight: 8 }}>
             <Text style={styles.orderNumber}>#{item.order_number}</Text>
-            <Text style={styles.orderDate}>{item.order_date} • {item.meal_timing?.toUpperCase()}</Text>
+            <Text style={styles.orderDate}>
+              {item.order_date}
+              {orderTimeStr ? ` • ${orderTimeStr}` : ''}
+              {item.meal_timing ? ` • ${item.meal_timing.toUpperCase()}` : ''}
+            </Text>
           </View>
           <Badge text={item.order_status} status={item.order_status} />
         </View>
