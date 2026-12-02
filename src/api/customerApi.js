@@ -15,12 +15,14 @@ export const customerApi = {
 
   // Orders
   createOrder: (data, config) => apiClient.post('/customer/orders', data, config),
+  payOrders: (data, config) => apiClient.post('/customer/orders/pay', data, config),
   getOrders: (params) => apiClient.get('/customer/orders', { params }),
   getOrderById: (id) => apiClient.get(`/customer/orders/${id}`),
   cancelOrder: (id) => apiClient.patch(`/customer/orders/${id}/cancel`),
 
   // Subscriptions
   createSubscription: (data, config) => apiClient.post('/customer/subscriptions', data, config),
+  paySubscriptions: (data, config) => apiClient.post('/customer/subscriptions/pay', data, config),
   getSubscriptions: (params) => apiClient.get('/customer/subscriptions', { params }),
   requestCancelSubscription: (id, data) => apiClient.post(`/customer/subscriptions/${id}/cancel-request`, data),
 

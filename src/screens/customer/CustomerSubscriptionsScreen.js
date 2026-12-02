@@ -2,7 +2,7 @@
  * Customer Subscriptions & Skip Tiffin Screen
  */
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,8 +14,9 @@ import {
   RefreshControl,
   ActivityIndicator,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { CustomAlert } from "../../components/CustomAlert";
-import { ChefHat, CalendarDays, PauseCircle, X, Info } from 'lucide-react-native';
+import { ChefHat, CalendarDays, PauseCircle, X, Info, CreditCard } from 'lucide-react-native';
 import { Card, Badge } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
@@ -55,6 +56,12 @@ export const CustomerSubscriptionsScreen = () => {
   const [cancelling, setCancelling] = useState(false);
   const skipIdempotencyKeyRef = useRef(null);
 
+  // Pay Plan Modal State
+  const [payModalVisible, setPayModalVisible] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState('upi');
+  const [paying, setPaying] = useState(false);
+  const payIdempotencyKeyRef = useRef(null);
+
   const fetchData = useCallback(async () => {
     try {
       const [subsRes, skipsRes] = await Promise.all([
@@ -71,12 +78,14 @@ export const CustomerSubscriptionsScreen = () => {
     }
   }, []);
 
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchData();
+    }, [fetchData])
+  );
 
   // Real-time auto refresh when owner approves/rejects skip or updates subscription
-  useNotificationAutoRefresh(['subscription', 'skip', 'SKIP_STATUS_UPDATED', 'SUBSCRIPTION_STATUS_UPDATED'], fetchData);
+  useNotificationAutoRefresh(['subscription', 'skip', 'payment', 'SKIP_STATUS_UPDATED', 'SUBSCRIPTION_STATUS_UPDATED'], fetchData);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -188,20 +197,76 @@ export const CustomerSubscriptionsScreen = () => {
     }
   };
 
+  const unpaidSubs = subscriptions.filter((s) => {
+    const cancelled = s.status === 'cancelled' || s.cancel_status === 'approved';
+    const total = parseFloat(s.total_amount ?? s.plan?.price ?? 0);
+    const paid = parseFloat(s.paid_amount || 0);
+    return !cancelled && Math.max(0, total - paid) > 0;
+  });
+  const totalPlanDue = unpaidSubs.reduce((sum, s) => {
+    const total = parseFloat(s.total_amount ?? s.plan?.price ?? 0);
+    const paid = parseFloat(s.paid_amount || 0);
+    return sum + Math.max(0, total - paid);
+  }, 0);
+
+  const handleOpenPayModal = () => {
+    payIdempotencyKeyRef.current = null;
+    setPaymentMethod('upi');
+    setPayModalVisible(true);
+  };
+
+  const handleConfirmPay = async () => {
+    if (unpaidSubs.length === 0 || paying) return;
+    setPaying(true);
+    try {
+      if (!payIdempotencyKeyRef.current) {
+        payIdempotencyKeyRef.current = generateIdempotencyKey('pay_sub');
+      }
+      await customerApi.paySubscriptions(
+        {
+          subscription_ids: unpaidSubs.map((s) => s.id),
+          payment_method: paymentMethod,
+        },
+        {
+          headers: { 'Idempotency-Key': payIdempotencyKeyRef.current },
+        }
+      );
+      payIdempotencyKeyRef.current = null;
+      setPaying(false);
+      setPayModalVisible(false);
+      await fetchData();
+      CustomAlert.alert(
+        'Payment Successful',
+        `₹${totalPlanDue.toFixed(2)} marked as paid and added to your Transaction History.`
+      );
+    } catch (err) {
+      setPaying(false);
+      CustomAlert.alert('Payment Error', err.message || 'Could not record plan payment');
+    }
+  };
+
   const renderSubscription = ({ item }) => {
     const owner = item.owner?.ownerProfile || {};
     const isCancelled = item.status === 'cancelled' || item.cancel_status === 'approved';
+    const totalFee = parseFloat(item.total_amount ?? item.plan?.price ?? 0);
+    const paidAmt = parseFloat(item.paid_amount || 0);
+    const dueAmt = Math.max(0, totalFee - paidAmt);
     return (
       <Card style={[styles.card, isCancelled && styles.cancelledCard]}>
         <View style={styles.cardHeader}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, marginRight: 8 }}>
             <Text style={styles.planName}>{item.plan?.name}</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
               <ChefHat size={14} color={COLORS.primary} />
               <Text style={styles.ownerName}>{owner.business_name || 'Chef'}</Text>
             </View>
           </View>
-          <Badge text={item.status} status={item.status} />
+          <View style={{ alignItems: 'flex-end' }}>
+            <Badge text={item.status} status={item.status} />
+            <Text style={{ fontSize: 16, fontWeight: '800', color: COLORS.primary, marginTop: 4 }}>
+              ₹{totalFee.toFixed(0)}
+            </Text>
+          </View>
         </View>
 
         <View style={styles.datesRow}>
@@ -214,6 +279,18 @@ export const CustomerSubscriptionsScreen = () => {
           <Text style={styles.daysRemaining}>
             {item.remaining_days} service days left
           </Text>
+        </View>
+
+        <View style={styles.planPaymentRow}>
+          <Text style={styles.planFeeText}>
+            Plan Fee: ₹{totalFee.toFixed(0)} • Paid: ₹{paidAmt.toFixed(0)}
+          </Text>
+          {!isCancelled && (
+            <Badge
+              text={dueAmt <= 0 ? 'Paid' : `Due ₹${dueAmt.toFixed(0)}`}
+              status={dueAmt <= 0 ? 'paid' : 'pending'}
+            />
+          )}
         </View>
 
         {item.plan?.planItems?.length > 0 && (
@@ -249,6 +326,15 @@ export const CustomerSubscriptionsScreen = () => {
           </View>
         ) : item.status === 'active' && (
           <View style={{ marginTop: 12, gap: 8 }}>
+            {dueAmt > 0 && (
+              <TouchableOpacity
+                style={[styles.payNowBtn, { justifyContent: 'center', paddingVertical: 10 }]}
+                onPress={handleOpenPayModal}
+              >
+                <CreditCard size={15} color="#FFF" />
+                <Text style={styles.payNowBtnText}>Mark Plan as Paid (₹{dueAmt.toFixed(0)})</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
               style={[styles.skipActionBtn, { marginTop: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }]}
               onPress={() => handleOpenSkipModal(item)}
@@ -293,9 +379,34 @@ export const CustomerSubscriptionsScreen = () => {
         contentContainerStyle={styles.container}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
         ListHeaderComponent={
-          <View style={styles.header}>
-            <Text style={styles.title}>My Subscriptions</Text>
-            <Text style={styles.subtitle}>Manage your monthly tiffins and pause or skip meals</Text>
+          <View>
+            <View style={styles.header}>
+              <Text style={styles.title}>My Subscriptions</Text>
+              <Text style={styles.subtitle}>Manage your monthly tiffins and pause or skip meals</Text>
+            </View>
+
+            {totalPlanDue > 0 && (
+              <Card style={styles.paySummaryCard}>
+                <View style={styles.paySummaryRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.paySummaryLabel}>
+                      Plan Amount to Pay ({unpaidSubs.length}{' '}
+                      {unpaidSubs.length === 1 ? 'plan' : 'plans'})
+                    </Text>
+                    <Text style={styles.paySummaryAmount}>
+                      ₹{totalPlanDue.toFixed(2)}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.payNowBtn}
+                    onPress={handleOpenPayModal}
+                  >
+                    <CreditCard size={16} color="#FFF" />
+                    <Text style={styles.payNowBtnText}>Mark as Paid</Text>
+                  </TouchableOpacity>
+                </View>
+              </Card>
+            )}
           </View>
         }
         ListFooterComponent={
@@ -449,6 +560,56 @@ export const CustomerSubscriptionsScreen = () => {
             </View>
           </View>
         </KeyboardModalView>
+      </Modal>
+
+      {/* Plan Payment Modal */}
+      <Modal
+        visible={payModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !paying && setPayModalVisible(false)}
+      >
+        <View style={styles.payModalOverlay}>
+          <View style={styles.payModalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Pay Subscription Plan</Text>
+              <TouchableOpacity onPress={() => !paying && setPayModalVisible(false)}>
+                <X size={20} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.modalBody}>
+              <Text style={styles.payModalSub}>
+                {unpaidSubs.length} pending {unpaidSubs.length === 1 ? 'plan' : 'plans'} • Total Due: ₹{totalPlanDue.toFixed(2)}
+              </Text>
+
+              <Text style={styles.methodLabel}>Select Payment Method</Text>
+              <View style={styles.methodRow}>
+                {['upi', 'online', 'cash'].map((m) => {
+                  const active = paymentMethod === m;
+                  return (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.methodBtn, active && styles.methodBtnActive]}
+                      onPress={() => setPaymentMethod(m)}
+                    >
+                      <Text style={[styles.methodBtnText, active && styles.methodBtnTextActive]}>
+                        {m.toUpperCase()}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Button
+                title={`Confirm Paid (₹${totalPlanDue.toFixed(2)})`}
+                onPress={handleConfirmPay}
+                loading={paying}
+                style={{ marginTop: 18 }}
+              />
+            </View>
+          </View>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -719,6 +880,100 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontWeight: '700',
     fontSize: 12,
+  },
+  planPaymentRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  planFeeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  paySummaryCard: {
+    marginBottom: 14,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+  },
+  paySummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  paySummaryLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  paySummaryAmount: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: COLORS.secondary,
+    marginTop: 2,
+  },
+  payNowBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.secondary,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: SIZES.radiusMd,
+  },
+  payNowBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  payModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  payModalSheet: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: SIZES.radiusLg,
+    borderTopRightRadius: SIZES.radiusLg,
+  },
+  payModalSub: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    marginBottom: 14,
+  },
+  methodLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 8,
+  },
+  methodRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  methodBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: SIZES.radiusSm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+  },
+  methodBtnActive: {
+    borderColor: COLORS.primary,
+    backgroundColor: '#FFF3E0',
+  },
+  methodBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  methodBtnTextActive: {
+    color: COLORS.primary,
   },
 });
 

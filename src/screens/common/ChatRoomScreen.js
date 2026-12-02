@@ -38,6 +38,7 @@ import {
   Camera,
   Send,
   Check,
+  CheckCheck,
   X,
   Pencil,
   Trash2,
@@ -151,6 +152,7 @@ export const ChatRoomScreen = ({ route, navigation }) => {
   const [sending, setSending] = useState(false);
   const [inputText, setInputText] = useState('');
   const [peerOnline, setPeerOnline] = useState(Boolean(initialPeer?.isOnline));
+  const [peerLastReadAt, setPeerLastReadAt] = useState(null);
   const [typingUsers, setTypingUsers] = useState({}); // { userId: userName }
   const inputRef = useRef(null);
   // Reply / Edit / Message Action Menu state
@@ -183,6 +185,9 @@ export const ChatRoomScreen = ({ route, navigation }) => {
       setMessages(res?.data?.items || []);
       if (res?.data?.peerOnline !== undefined && !chatSocketService.isConnected()) {
         setPeerOnline(Boolean(res.data.peerOnline));
+      }
+      if (res?.data?.peerLastReadAt !== undefined) {
+        setPeerLastReadAt(res.data.peerLastReadAt);
       }
       if (Array.isArray(res?.data?.typingUsers)) {
         const nextTyping = {};
@@ -247,6 +252,7 @@ export const ChatRoomScreen = ({ route, navigation }) => {
     let unsubDeleted = () => {};
     let unsubTyping = () => {};
     let unsubPresence = () => {};
+    let unsubRead = () => {};
 
     const attachSocket = async () => {
       await chatSocketService.connect();
@@ -292,6 +298,15 @@ export const ChatRoomScreen = ({ route, navigation }) => {
           setPeerOnline(isOnline);
         }
       });
+
+      unsubRead = chatSocketService.on(
+        'conversation:read_receipt',
+        ({ conversationId: cId, userId, readAt }) => {
+          if (Number(cId) === Number(conversationId) && userId !== user?.id && readAt) {
+            setPeerLastReadAt(readAt);
+          }
+        }
+      );
     };
 
     attachSocket();
@@ -308,6 +323,7 @@ export const ChatRoomScreen = ({ route, navigation }) => {
       unsubDeleted();
       unsubTyping();
       unsubPresence();
+      unsubRead();
     };
   }, [conversationId, isGroup, initialPeer?.id, user?.id, loadMessages]);
 
@@ -668,7 +684,7 @@ export const ChatRoomScreen = ({ route, navigation }) => {
               <Text style={[styles.msgText, isMine && styles.msgTextMine]}>{item.content}</Text>
             ) : null}
 
-            {/* Time & Edited Stamp */}
+            {/* Time, Edited Stamp & WhatsApp-style Read Ticks */}
             <View style={styles.metaFooter}>
               {item.isEdited && !item.isDeleted && (
                 <Text style={[styles.editedLabel, isMine && styles.metaMine]}>edited </Text>
@@ -676,6 +692,27 @@ export const ChatRoomScreen = ({ route, navigation }) => {
               <Text style={[styles.timeText, isMine && styles.metaMine]}>
                 {formatMessageTime(item.createdAt)}
               </Text>
+              {isMine && !item.isDeleted && (() => {
+                const isSeen =
+                  Boolean(peerLastReadAt) &&
+                  Boolean(item.createdAt) &&
+                  new Date(peerLastReadAt).getTime() >= new Date(item.createdAt).getTime();
+                return isSeen ? (
+                  <CheckCheck
+                    size={15}
+                    color="#7DD3FC"
+                    strokeWidth={2.5}
+                    style={{ marginLeft: 4 }}
+                  />
+                ) : (
+                  <Check
+                    size={14}
+                    color="rgba(255,255,255,0.75)"
+                    strokeWidth={2.2}
+                    style={{ marginLeft: 4 }}
+                  />
+                );
+              })()}
             </View>
           </View>
         </TouchableOpacity>

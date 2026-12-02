@@ -3,7 +3,7 @@
  * Shows order history with live status timeline tracking
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,14 +14,17 @@ import {
   RefreshControl,
   ActivityIndicator,
   Image,
+  Modal,
 } from 'react-native';
 import { CustomAlert } from "../../components/CustomAlert";
-import { Check, Package } from 'lucide-react-native';
+import { Check, Package, CreditCard, Receipt, X } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Card, Badge } from '../../components/Card';
+import { Button } from '../../components/Button';
 import { COLORS, SIZES, FONTS } from '../../constants/theme';
 import { customerApi } from '../../api/customerApi';
 import { useNotificationAutoRefresh } from '../../services/notificationEvents';
+import { generateIdempotencyKey } from '../../utils/idempotency';
 
 const STATUS_STEPS = [
   { key: 'order_received', label: 'Received' },
@@ -32,14 +35,42 @@ const STATUS_STEPS = [
 ];
 
 export const CustomerOrdersScreen = () => {
+  const [activeTab, setActiveTab] = useState('orders'); // 'orders' | 'transactions'
   const [orders, setOrders] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [paymentSummary, setPaymentSummary] = useState({
+    ordersPaidTotal: 0,
+    plansPaidTotal: 0,
+    totalPaid: 0,
+    ordersPendingTotal: 0,
+    plansPendingTotal: 0,
+  });
+  const [txFilter, setTxFilter] = useState('all'); // 'all' | 'extra_order' | 'subscription'
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Pay Modal State
+  const [payModalVisible, setPayModalVisible] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState('upi');
+  const [paying, setPaying] = useState(false);
+  const payIdempotencyKeyRef = useRef(null);
+
   const fetchOrders = useCallback(async () => {
     try {
-      const response = await customerApi.getOrders();
-      setOrders(response.data.items || []);
+      const [ordersRes, paymentsRes] = await Promise.all([
+        customerApi.getOrders(),
+        customerApi.getPayments().catch(() => null),
+      ]);
+      setOrders(ordersRes.data.items || []);
+      if (paymentsRes?.data) {
+        const pData = paymentsRes.data;
+        if (Array.isArray(pData)) {
+          setPayments(pData);
+        } else {
+          setPayments(pData.items || []);
+          if (pData.summary) setPaymentSummary(pData.summary);
+        }
+      }
     } catch (err) {
       console.warn('Error fetching customer orders:', err);
     } finally {
@@ -56,11 +87,55 @@ export const CustomerOrdersScreen = () => {
   );
 
   // Real-time auto refresh when push notification arrives (e.g. preparing -> ready -> out_for_delivery)
-  useNotificationAutoRefresh(['order', 'ORDER_STATUS_UPDATED', 'ORDER_CANCELLED', 'NEW_ORDER'], fetchOrders);
+  useNotificationAutoRefresh(['order', 'payment', 'ORDER_STATUS_UPDATED', 'ORDER_CANCELLED', 'NEW_ORDER'], fetchOrders);
 
   const onRefresh = () => {
     setRefreshing(true);
     fetchOrders();
+  };
+
+  const pendingOrders = orders.filter(
+    (o) => o.order_status !== 'cancelled' && o.payment_status !== 'paid'
+  );
+  const totalAmountToPay = pendingOrders.reduce(
+    (sum, o) => sum + parseFloat(o.total_amount || 0),
+    0
+  );
+
+  const handleOpenPayModal = () => {
+    payIdempotencyKeyRef.current = null;
+    setPaymentMethod('upi');
+    setPayModalVisible(true);
+  };
+
+  const handleConfirmPay = async () => {
+    if (pendingOrders.length === 0 || paying) return;
+    setPaying(true);
+    try {
+      if (!payIdempotencyKeyRef.current) {
+        payIdempotencyKeyRef.current = generateIdempotencyKey('pay');
+      }
+      await customerApi.payOrders(
+        {
+          order_ids: pendingOrders.map((o) => o.id),
+          payment_method: paymentMethod,
+        },
+        {
+          headers: { 'Idempotency-Key': payIdempotencyKeyRef.current },
+        }
+      );
+      payIdempotencyKeyRef.current = null;
+      setPaying(false);
+      setPayModalVisible(false);
+      await fetchOrders();
+      CustomAlert.alert(
+        'Payment Successful',
+        `₹${totalAmountToPay.toFixed(2)} marked as paid and added to your Transaction History.`
+      );
+    } catch (err) {
+      setPaying(false);
+      CustomAlert.alert('Payment Error', err.message || 'Could not record payment');
+    }
   };
 
   const handleCancelOrder = (orderId) => {
@@ -198,7 +273,16 @@ export const CustomerOrdersScreen = () => {
             {item.meal_timing ? ` • ${item.meal_timing.toUpperCase()}` : ''}
             {item.delivery_type ? ` • ${item.delivery_type.toUpperCase()}` : ''}
           </Text>
-          <Text style={styles.grandTotal}>₹{item.total_amount}</Text>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={styles.grandTotal}>₹{item.total_amount}</Text>
+            {item.order_status !== 'cancelled' && (
+              <Badge
+                text={item.payment_status === 'paid' ? 'Paid' : 'Pending Pay'}
+                status={item.payment_status === 'paid' ? 'paid' : 'pending'}
+                style={{ marginTop: 4 }}
+              />
+            )}
+          </View>
         </View>
 
         {/* Cancel button if still received */}
@@ -214,34 +298,268 @@ export const CustomerOrdersScreen = () => {
     );
   };
 
-  return (
-    <SafeAreaView style={styles.safeArea}>
-      <FlatList
-        data={orders}
-        keyExtractor={(item) => item.id.toString()}
-        renderItem={renderOrder}
-        contentContainerStyle={styles.container}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <Text style={styles.title}>My Orders</Text>
-            <Text style={styles.subtitle}>Track your daily meal deliveries in real time</Text>
-          </View>
-        }
-        ListEmptyComponent={
-          loading ? (
-            <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 40 }} />
-          ) : (
-            <View style={styles.emptyContainer}>
-              <Package size={48} color={COLORS.textMuted} style={{ marginBottom: 12 }} />
-              <Text style={styles.emptyTitle}>No Orders Yet</Text>
-              <Text style={styles.emptySubtitle}>
-                Your daily and extra food orders will show up here.
+  const filteredPayments = payments.filter((p) => {
+    if (txFilter === 'all') return true;
+    return p.payment_purpose === txFilter;
+  });
+
+  const renderTransaction = ({ item }) => {
+    const isPlan = item.payment_purpose === 'subscription';
+    const ownerName =
+      item.owner?.ownerProfile?.business_name || item.owner?.name || 'Kitchen';
+    return (
+      <Card style={styles.card}>
+        <View style={styles.txHeader}>
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <Text style={styles.txOwner}>{ownerName}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+              <View style={[styles.purposePill, isPlan ? styles.purposePlan : styles.purposeOrder]}>
+                <Text
+                  style={[
+                    styles.purposePillText,
+                    isPlan ? styles.purposePlanText : styles.purposeOrderText,
+                  ]}
+                >
+                  {isPlan ? 'Subscription Plan' : 'Food Order'}
+                </Text>
+              </View>
+              <Text style={styles.txMethod}>
+                {(item.payment_method || 'upi').toUpperCase()}
               </Text>
             </View>
-          )
-        }
-      />
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={styles.txAmount}>₹{item.amount}</Text>
+            <Badge
+              text={item.payment_status || 'paid'}
+              status={item.payment_status || 'paid'}
+              style={{ marginTop: 4 }}
+            />
+          </View>
+        </View>
+
+        {item.notes ? (
+          <Text style={styles.txNotes}>{item.notes}</Text>
+        ) : null}
+
+        <View style={styles.txFooter}>
+          <Text style={styles.txMeta}>Date: {item.payment_date || '-'}</Text>
+          {item.transaction_id ? (
+            <Text style={styles.txMeta}>ID: {item.transaction_id}</Text>
+          ) : null}
+        </View>
+      </Card>
+    );
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      {/* Top Tabs: Orders vs Transactions */}
+      <View style={styles.tabBar}>
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'orders' && styles.tabItemActive]}
+          onPress={() => setActiveTab('orders')}
+        >
+          <Package size={16} color={activeTab === 'orders' ? COLORS.primary : COLORS.textSecondary} />
+          <Text style={[styles.tabText, activeTab === 'orders' && styles.tabTextActive]}>
+            My Orders ({orders.length})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'transactions' && styles.tabItemActive]}
+          onPress={() => setActiveTab('transactions')}
+        >
+          <Receipt size={16} color={activeTab === 'transactions' ? COLORS.primary : COLORS.textSecondary} />
+          <Text style={[styles.tabText, activeTab === 'transactions' && styles.tabTextActive]}>
+            Transactions ({payments.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {activeTab === 'orders' ? (
+        <FlatList
+          data={orders}
+          keyExtractor={(item) => item.id.toString()}
+          renderItem={renderOrder}
+          contentContainerStyle={styles.container}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+          ListHeaderComponent={
+            <View>
+              <View style={styles.header}>
+                <Text style={styles.title}>My Orders</Text>
+                <Text style={styles.subtitle}>Track your daily meal deliveries in real time</Text>
+              </View>
+
+              {totalAmountToPay > 0 && (
+                <Card style={styles.paySummaryCard}>
+                  <View style={styles.paySummaryRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.paySummaryLabel}>
+                        Total Need to Pay ({pendingOrders.length}{' '}
+                        {pendingOrders.length === 1 ? 'order' : 'orders'})
+                      </Text>
+                      <Text style={styles.paySummaryAmount}>
+                        ₹{totalAmountToPay.toFixed(2)}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.payNowBtn}
+                      onPress={handleOpenPayModal}
+                    >
+                      <CreditCard size={16} color="#FFF" />
+                      <Text style={styles.payNowBtnText}>Mark as Paid</Text>
+                    </TouchableOpacity>
+                  </View>
+                </Card>
+              )}
+            </View>
+          }
+          ListEmptyComponent={
+            loading ? (
+              <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 40 }} />
+            ) : (
+              <View style={styles.emptyContainer}>
+                <Package size={48} color={COLORS.textMuted} style={{ marginBottom: 12 }} />
+                <Text style={styles.emptyTitle}>No Orders Yet</Text>
+                <Text style={styles.emptySubtitle}>
+                  Your daily and extra food orders will show up here.
+                </Text>
+              </View>
+            )
+          }
+        />
+      ) : (
+        <FlatList
+          data={filteredPayments}
+          keyExtractor={(item) => item.id.toString()}
+          renderItem={renderTransaction}
+          contentContainerStyle={styles.container}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+          ListHeaderComponent={
+            <View>
+              <View style={styles.header}>
+                <Text style={styles.title}>Transaction History</Text>
+                <Text style={styles.subtitle}>Separate totals for food orders and plans</Text>
+              </View>
+
+              {/* Separate Paid Totals: Orders vs Plans */}
+              <View style={styles.summaryGrid}>
+                <Card style={[styles.summaryBox, { borderLeftWidth: 4, borderLeftColor: COLORS.primary }]}>
+                  <Text style={styles.summaryLabel}>Orders Paid</Text>
+                  <Text style={[styles.summaryVal, { color: COLORS.primary }]}>
+                    ₹{Number(paymentSummary.ordersPaidTotal || 0).toFixed(2)}
+                  </Text>
+                  {totalAmountToPay > 0 && (
+                    <Text style={styles.summaryPending}>
+                      Pending: ₹{totalAmountToPay.toFixed(2)}
+                    </Text>
+                  )}
+                </Card>
+
+                <Card style={[styles.summaryBox, { borderLeftWidth: 4, borderLeftColor: COLORS.secondary }]}>
+                  <Text style={styles.summaryLabel}>Plans Paid</Text>
+                  <Text style={[styles.summaryVal, { color: COLORS.secondary }]}>
+                    ₹{Number(paymentSummary.plansPaidTotal || 0).toFixed(2)}
+                  </Text>
+                  {Number(paymentSummary.plansPendingTotal || 0) > 0 && (
+                    <Text style={styles.summaryPending}>
+                      Pending: ₹{Number(paymentSummary.plansPendingTotal).toFixed(2)}
+                    </Text>
+                  )}
+                </Card>
+              </View>
+
+              {/* Filter Chips */}
+              <View style={styles.filterRow}>
+                {[
+                  { key: 'all', label: 'All' },
+                  { key: 'extra_order', label: 'Orders' },
+                  { key: 'subscription', label: 'Plans' },
+                ].map((f) => {
+                  const active = txFilter === f.key;
+                  return (
+                    <TouchableOpacity
+                      key={f.key}
+                      style={[styles.filterChip, active && styles.filterChipActive]}
+                      onPress={() => setTxFilter(f.key)}
+                    >
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          active && styles.filterChipTextActive,
+                        ]}
+                      >
+                        {f.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          }
+          ListEmptyComponent={
+            loading ? (
+              <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 40 }} />
+            ) : (
+              <View style={styles.emptyContainer}>
+                <Receipt size={48} color={COLORS.textMuted} style={{ marginBottom: 12 }} />
+                <Text style={styles.emptyTitle}>No Transactions Yet</Text>
+                <Text style={styles.emptySubtitle}>
+                  Your paid orders and subscription plan payments will appear here.
+                </Text>
+              </View>
+            )
+          }
+        />
+      )}
+
+      {/* Payment Confirmation Modal */}
+      <Modal
+        visible={payModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !paying && setPayModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Pay Pending Orders</Text>
+              <TouchableOpacity onPress={() => !paying && setPayModalVisible(false)}>
+                <X size={20} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSub}>
+              {pendingOrders.length} pending {pendingOrders.length === 1 ? 'order' : 'orders'} • Total: ₹{totalAmountToPay.toFixed(2)}
+            </Text>
+
+            <Text style={styles.methodLabel}>Select Payment Method</Text>
+            <View style={styles.methodRow}>
+              {['upi', 'online', 'cash'].map((m) => {
+                const active = paymentMethod === m;
+                return (
+                  <TouchableOpacity
+                    key={m}
+                    style={[styles.methodBtn, active && styles.methodBtnActive]}
+                    onPress={() => setPaymentMethod(m)}
+                  >
+                    <Text style={[styles.methodBtnText, active && styles.methodBtnTextActive]}>
+                      {m.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Button
+              title={`Confirm Paid (₹${totalAmountToPay.toFixed(2)})`}
+              onPress={handleConfirmPay}
+              loading={paying}
+              style={{ marginTop: 18 }}
+            />
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -394,6 +712,238 @@ const styles = StyleSheet.create({
   emptySubtitle: {
     ...FONTS.subtitle,
     marginTop: 4,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  tabItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 13,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabItemActive: {
+    borderBottomColor: COLORS.primary,
+  },
+  tabText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  tabTextActive: {
+    color: COLORS.primary,
+    fontWeight: '700',
+  },
+  paySummaryCard: {
+    marginBottom: 14,
+    backgroundColor: '#FFF8F2',
+    borderWidth: 1,
+    borderColor: '#FFE0B2',
+  },
+  paySummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  paySummaryLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  paySummaryAmount: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: COLORS.primary,
+    marginTop: 2,
+  },
+  payNowBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.secondary,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: SIZES.radiusMd,
+  },
+  payNowBtnText: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  summaryGrid: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 12,
+  },
+  summaryBox: {
+    flex: 1,
+    padding: 12,
+  },
+  summaryLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  summaryVal: {
+    fontSize: 20,
+    fontWeight: '800',
+    marginTop: 4,
+  },
+  summaryPending: {
+    fontSize: 11,
+    color: COLORS.warning,
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: SIZES.radiusFull,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  filterChipActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  filterChipTextActive: {
+    color: '#FFF',
+    fontWeight: '700',
+  },
+  txHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  txOwner: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  purposePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: SIZES.radiusFull,
+  },
+  purposeOrder: {
+    backgroundColor: '#FFF3E0',
+  },
+  purposePlan: {
+    backgroundColor: '#E8F5E9',
+  },
+  purposePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  purposeOrderText: {
+    color: COLORS.primary,
+  },
+  purposePlanText: {
+    color: COLORS.secondary,
+  },
+  txMethod: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  txAmount: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  txNotes: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 8,
+  },
+  txFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.divider,
+  },
+  txMeta: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: SIZES.radiusLg,
+    borderTopRightRadius: SIZES.radiusLg,
+    padding: 20,
+    paddingBottom: 32,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  modalTitle: {
+    ...FONTS.h3,
+    color: COLORS.text,
+  },
+  modalSub: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    marginTop: 6,
+    marginBottom: 14,
+  },
+  methodLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 8,
+  },
+  methodRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  methodBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: SIZES.radiusSm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+  },
+  methodBtnActive: {
+    borderColor: COLORS.primary,
+    backgroundColor: '#FFF3E0',
+  },
+  methodBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  methodBtnTextActive: {
+    color: COLORS.primary,
   },
 });
 
